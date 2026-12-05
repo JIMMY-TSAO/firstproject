@@ -1,22 +1,20 @@
 #!/bin/bash
-# 检测Linux系统文件变化
-[ $(id -u) != "0" ] && { echo -e "\033[31mError:This script must be run as root!\033[0m"; exit 1; } 
-export PATH=/usr/local/sbin:/usr/local/bin:/sbin:/bin:/usr/sbin:/usr/bin
-clear
+
 # ================= 配置区域 =================
 TARGET_PATHS=(
-    "/Public_Root/test.com/public_html" 
+    "/Data/Public_Root/test.com/public_html" 
     "/etc/passwd" 
     "/etc/shadow" 
     "/etc/group" 
     "/etc/sudoers" 
     "/etc/ssh/sshd_config" 
     "/etc/crontab"
+    "/var/spool/cron"
 )
 
 EXCLUDE_LIST=(
-    "/Public_Root/test.com/public_html/writable" 
-    "/Public_Root/test.com/public_html/uploads"
+    "/Data/Public_Root/test.com/public_html/writable" 
+    "/Data/Public_Root/test.com/public_html/public/uploads"
 )
 
 DB_DIR="/var/log/integrity_db"
@@ -25,6 +23,9 @@ PREV_DB="$DB_DIR/prev_md5.txt"
 
 TG_BOT_TOKEN="你的Telegram_Bot_Token"
 TG_CHAT_ID="你的Telegram_Chat_ID"
+
+# 变动文件很多时，单条 Telegram 消息最多展示多少条路径
+MAX_SHOW_FILES=30
 # ============================================
 
 mkdir -p "$DB_DIR"
@@ -46,8 +47,7 @@ for path in "${TARGET_PATHS[@]}"; do
     fi
 done
 
-# 【核心修复】：对生成的指纹库按文件路径（第2列）进行稳定排序
-# 彻底消除由于 find 每次遍历顺序不同而导致的“假性变动”误报
+# 按文件路径（第2列）稳定排序，减少遍历顺序差异带来的干扰
 sort -k 2,2 -o "$CURRENT_DB" "$CURRENT_DB"
 
 # 首次运行初始化
@@ -56,22 +56,39 @@ if [ ! -f "$PREV_DB" ]; then
     exit 0
 fi
 
-# 对比新旧 MD5 指纹
-CHANGES=$(diff "$PREV_DB" "$CURRENT_DB" || true)
+# 对比新旧 MD5 指纹，仅提取去重后的变动文件路径（去掉 MD5 值）
+CHANGED_LIST=$(diff "$PREV_DB" "$CURRENT_DB" 2>/dev/null \
+    | grep '^[<>]' \
+    | sed -E 's/^[<>][[:space:]]+[0-9a-fA-F]{32}[[:space:]]+\*?//' \
+    | sort -u)
 
-# 发送 Telegram 消息
-if [ -n "$CHANGES" ]; then
-    CHANGED_FILES=$(echo "$CHANGES" | grep '^[><]' | awk '{for(i=2;i<=NF;i++) printf $i " "; print ""}' | sort -u | head -n 10)
-    
-    MSG="⚠️ 【安全警告】检测到系统或网站文件发生变动！%0A%0A变动文件清单：%0A$CHANGED_FILES"
-    
-    curl -s -X POST "https://api.telegram.org/bot$TG_BOT_TOKEN/sendMessage" \
-        -d "chat_id=$TG_CHAT_ID" \
-        -d "text=$MSG" > /dev/null
+if [ -n "$CHANGED_LIST" ]; then
+    TOTAL_COUNT=$(echo "$CHANGED_LIST" | grep -c .)
+    DISPLAY_FILES=$(echo "$CHANGED_LIST" | head -n "$MAX_SHOW_FILES")
+
+    MSG="⚠️ 【安全警告】检测到文件发生变动！
+变动文件总数：${TOTAL_COUNT} 个
+
+变动文件清单：
+${DISPLAY_FILES}"
+
+    if [ "$TOTAL_COUNT" -gt "$MAX_SHOW_FILES" ]; then
+        MSG="${MSG}
+... 还有 $((TOTAL_COUNT - MAX_SHOW_FILES)) 个文件未列出"
+    fi
+
+    if [ "${#MSG}" -gt 3900 ]; then
+        MSG="${MSG:0:3850}
+... 消息过长已截断"
+    fi
+
+    curl -s -X POST "https://api.telegram.org/bot${TG_BOT_TOKEN}/sendMessage" \
+        --data-urlencode "chat_id=${TG_CHAT_ID}" \
+        --data-urlencode "text=${MSG}" > /dev/null
 else
-    MSG="✅ 【安全巡检】所有监控文件及目录无变化，系统运行正常。"
-    
-    curl -s -X POST "https://api.telegram.org/bot$TG_BOT_TOKEN/sendMessage" \
-        -d "chat_id=$TG_CHAT_ID" \
-        -d "text=$MSG" > /dev/null
+    # 【测试阶段保留】确认 Telegram 通道与巡检正常；正式投产时可将下面 5 行加上 # 注释掉
+    MSG="✅ 【安全巡检】监控文件无变动，系统运行正常。"
+    curl -s -X POST "https://api.telegram.org/bot${TG_BOT_TOKEN}/sendMessage" \
+        --data-urlencode "chat_id=${TG_CHAT_ID}" \
+        --data-urlencode "text=${MSG}" > /dev/null
 fi
