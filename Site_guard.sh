@@ -86,8 +86,10 @@ ${DISPLAY_FILES}"
         --data-urlencode "chat_id=${TG_CHAT_ID}" \
         --data-urlencode "text=${MSG}" > /dev/null
 else
-    # 【测试阶段保留】确认 Telegram 通道与巡检正常；正式投产时可将下面 5 行加上 # 注释掉
-    MSG="✅ 【安全巡检】监控文件无变动，系统运行正常。"
+	:
+    # 【测试阶段保留】确认 Telegram 通道与巡检正常；正式投产时可将下面 4 行加上 # 注释掉
+    #	不要注释掉上方的冒号，因为注释掉下面4 行后，else与fi中间必须要有一条命令，不然脚本会报错
+	MSG="✅ 【安全巡检】监控文件无变动，系统运行正常。"
     curl -s -X POST "https://api.telegram.org/bot${TG_BOT_TOKEN}/sendMessage" \
         --data-urlencode "chat_id=${TG_CHAT_ID}" \
         --data-urlencode "text=${MSG}" > /dev/null
